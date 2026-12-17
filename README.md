@@ -88,6 +88,27 @@ GitHub Release (latest-precompute) — downstream consumers pull from here
 | `precompute/YYYY-MM-DD` | Permanent — marks each precomputed-index release |
 | `latest-precompute` | Floating — most recent released index |
 
+## Release log
+
+The [GitHub Releases](https://github.com/GovTechSG/oobee-ai-rag-index/releases) list is the release log. `release-docs-corpus.yml` writes each entry itself (via `scripts/release_record.py`), so no manual record keeping is needed. Every `precompute/*` release records:
+
+- when it was released (UTC), who released it and who triggered the run, and the trigger (`push` or `workflow_dispatch`)
+- the source PR and who merged it, when the commit came from a merged PR
+- the commit, the build run URL and attempt, and a compare link to the previous release
+- markdown file and chunk counts, the embedding model and the WCAG source ref
+- the SHA-256 of `docs-index.zip` and `docs-precompute.zip`
+- the upstream commit of each documentation source, and whether it changed since the previous release
+
+The same record is attached to the release as `release-info.json`. `latest-precompute` mirrors the newest entry and is replaced each time, so use the dated releases for history. Releases published before this record was added only carry the commit and counts.
+
+```bash
+# List releases
+gh release list
+
+# Who released a given index, and from which commit and PR
+gh release download precompute/2026-12-17 -p release-info.json -O - | jq '{released_at, actor, commit, source_pr}'
+```
+
 ## What gets tracked
 
 `manifest.json` stores:
@@ -219,6 +240,7 @@ scripts/
   build_local_index.py     # produce chunks.jsonl + vectors.bin + meta.json
   build_wcag_index.py      # WCAG / DSS / DETAILS.md corpus builder
   pr_summary.py            # generate PR body from sync summary
+  release_record.py        # write release notes + release-info.json (release log)
   manifest.py              # manifest read/write helpers
 .github/workflows/
   sync-docs.yml            # trigger scrape + PR creation
