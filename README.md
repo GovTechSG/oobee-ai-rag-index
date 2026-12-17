@@ -98,6 +98,9 @@ The [GitHub Releases](https://github.com/GovTechSG/oobee-ai-rag-index/releases) 
 - markdown file and chunk counts, the embedding model and the WCAG source ref
 - the SHA-256 of `docs-index.zip` and `docs-precompute.zip`
 - the upstream commit of each documentation source, and whether it changed since the previous release
+- for the sources fetched live at build time, which have no commit to pin: the Oobee `DETAILS.md` source URL and the SHA-256 of the exact file indexed, and the DSS fetch time, counts and a SHA-256 of the scraped content
+
+GitHub logins in the release body are written as code, without `@`, so a release pings no one.
 
 The same record is attached to the release as `release-info.json`. `latest-precompute` mirrors the newest entry and is replaced each time, so use the dated releases for history. Releases published before this record was added only carry the commit and counts.
 

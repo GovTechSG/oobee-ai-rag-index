@@ -32,6 +32,11 @@ jobs:
     runs-on: ubuntu-latest
     env:
       WCAG_REF: WCAG22-20241212
+      # Inputs fetched live at build time. The release record hashes these
+      # exact files, so they are defined once for both steps.
+      DSS_CACHE_DIR: .cache/dss
+      DETAILS_MD: .cache/oobee-DETAILS.md
+      INDEX_META: index-build/meta.json
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.3.0
@@ -101,8 +106,8 @@ jobs:
             --docs-dir docs \
             --out-dir index-build \
             --wcag-src-dir .cache/wcag-src \
-            --dss-cache-dir .cache/dss \
-            --details-md .cache/oobee-DETAILS.md
+            --dss-cache-dir "$DSS_CACHE_DIR" \
+            --details-md "$DETAILS_MD"
 
       - name: Package release bundle
         id: pkg
