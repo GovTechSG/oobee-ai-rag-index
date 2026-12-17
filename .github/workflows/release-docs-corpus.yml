@@ -23,10 +23,20 @@ on:
 
 permissions:
   contents: write
+  # Read-only: looks up the merged PR behind the release commit for the
+  # release record.
+  pull-requests: read
 
 jobs:
   release:
     runs-on: ubuntu-latest
+    env:
+      WCAG_REF: WCAG22-20241212
+      # Inputs fetched live at build time. The release record hashes these
+      # exact files, so they are defined once for both steps.
+      DSS_CACHE_DIR: .cache/dss
+      DETAILS_MD: .cache/oobee-DETAILS.md
+      INDEX_META: index-build/meta.json
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.3.0
@@ -84,9 +94,9 @@ jobs:
 
       - name: Clone w3c/wcag source
         run: |
-          git clone --branch WCAG22-20241212 --depth 1 \
+          git clone --branch "$WCAG_REF" --depth 1 \
             https://github.com/w3c/wcag.git .cache/wcag-src
-          echo "Cloned w3c/wcag @ WCAG22-20241212"
+          echo "Cloned w3c/wcag @ $WCAG_REF"
 
       - name: Build precomputed index
         env:
@@ -96,8 +106,8 @@ jobs:
             --docs-dir docs \
             --out-dir index-build \
             --wcag-src-dir .cache/wcag-src \
-            --dss-cache-dir .cache/dss \
-            --details-md .cache/oobee-DETAILS.md
+            --dss-cache-dir "$DSS_CACHE_DIR" \
+            --details-md "$DETAILS_MD"
 
       - name: Package release bundle
         id: pkg
@@ -149,6 +159,51 @@ jobs:
           echo "full_size=$FULL_SIZE" >> "$GITHUB_OUTPUT"
           echo "idx_size=$IDX_SIZE" >> "$GITHUB_OUTPUT"
 
+      # Release log: every release records who released it, when, from which
+      # commit, PR and run, the upstream doc versions and the archive
+      # checksums, in the release body and as release-info.json.
+      - name: Find source PR
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Best effort: a direct push or a dispatch on an unmerged commit has
+          # no PR, and a failed lookup must not block the release.
+          PR=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" \
+            --jq '[.[] | select(.merged_at)][0] // empty | {number, title, url: .html_url}' 2>/dev/null || true)
+          if [[ -z "$PR" ]]; then
+            echo "No merged PR found for $GITHUB_SHA"
+            exit 0
+          fi
+          NUMBER=$(jq -r .number <<<"$PR")
+          MERGED_BY=$(gh pr view "$NUMBER" --repo "$GITHUB_REPOSITORY" --json mergedBy --jq '.mergedBy.login // ""' 2>/dev/null || true)
+          {
+            echo "number=$NUMBER"
+            echo "url=$(jq -r .url <<<"$PR")"
+            echo "merged_by=$MERGED_BY"
+            # PR titles are free text: write with a heredoc delimiter so a
+            # newline can't inject extra outputs.
+            echo "title<<PR_TITLE_EOF"
+            jq -r .title <<<"$PR" | head -n1
+            echo "PR_TITLE_EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Write release record
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+          FILE_COUNT: ${{ steps.pkg.outputs.file_count }}
+          CHUNK_COUNT: ${{ steps.pkg.outputs.chunk_count }}
+          FULL_SIZE: ${{ steps.pkg.outputs.full_size }}
+          IDX_SIZE: ${{ steps.pkg.outputs.idx_size }}
+          SOURCE_PR_NUMBER: ${{ steps.pr.outputs.number }}
+          SOURCE_PR_TITLE: ${{ steps.pr.outputs.title }}
+          SOURCE_PR_URL: ${{ steps.pr.outputs.url }}
+          SOURCE_PR_MERGED_BY: ${{ steps.pr.outputs.merged_by }}
+        run: |
+          set -euo pipefail
+          python scripts/release_record.py
+          cat release-notes.md >> "$GITHUB_STEP_SUMMARY"
+
       - name: Configure git identity
         run: |
           git config user.name "github-actions[bot]"
@@ -178,48 +233,30 @@ jobs:
       - name: Create dated GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
-          # Read all interpolated fields from env instead of `${{ }}`-substituting
-          # them into the run: script — otherwise a compromised
-          # steps.tag.outputs.tag / commit sha / file count could break out of
-          # the heredoc and run arbitrary commands.
+          # Read the tag from env instead of `${{ }}`-substituting it into the
+          # run: script, so a compromised steps.tag.outputs.tag can't run
+          # arbitrary commands.
           TAG: ${{ steps.tag.outputs.tag }}
-          COMMIT_SHA: ${{ github.sha }}
-          FILE_COUNT: ${{ steps.pkg.outputs.file_count }}
-          CHUNK_COUNT: ${{ steps.pkg.outputs.chunk_count }}
-          FULL_SIZE: ${{ steps.pkg.outputs.full_size }}
-          IDX_SIZE: ${{ steps.pkg.outputs.idx_size }}
         run: |
-          NOTES=$(cat <<EOF
-          Precomputed RAG index snapshot for oobee-dev-suite-vscode-extension.
-
-          - Commit: ${COMMIT_SHA}
-          - Markdown files: ${FILE_COUNT}
-          - Chunks: ${CHUNK_COUNT}
-          - Bundle (full): ${FULL_SIZE}
-          - Bundle (index only): ${IDX_SIZE}
-
-          Model: sentence-transformers/all-MiniLM-L6-v2 (matches the Xenova ONNX
-          used by the extension at query time).
-
-          Consumed by scripts/downloadRagCorpus.js in oobee-dev-suite-vscode-extension.
-          EOF
-          )
           gh release create "$TAG" \
             docs-precompute.zip docs-precompute.zip.sha256 \
             docs-index.zip      docs-index.zip.sha256 \
+            release-info.json \
             --title "Precomputed index $TAG" \
-            --notes "$NOTES"
+            --notes-file release-notes.md
 
       - name: Publish latest-precompute release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.tag.outputs.tag }}
-          COMMIT_SHA: ${{ github.sha }}
         run: |
           # Mirror the dated release to the floating tag so downstream tools
-          # can pin to a stable URL. The tag was force-pushed above.
+          # can pin to a stable URL. The tag was force-pushed above. The dated
+          # release is the permanent log entry; this one is replaced each time.
+          { echo "Mirror of ${TAG}."; echo; cat release-notes.md; } > latest-notes.md
           gh release create latest-precompute \
             docs-precompute.zip docs-precompute.zip.sha256 \
             docs-index.zip      docs-index.zip.sha256 \
+            release-info.json \
             --title "Precomputed index (latest)" \
-            --notes "Mirror of ${TAG} — commit ${COMMIT_SHA}."
+            --notes-file latest-notes.md
